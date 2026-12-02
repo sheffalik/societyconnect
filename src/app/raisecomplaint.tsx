@@ -1,3 +1,4 @@
+
 import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -22,9 +23,6 @@ import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 
 import * as ImagePicker from "expo-image-picker";
-// NEW: this library lets us resize + compress a photo on the phone itself,
-// and hand us back a base64 (plain text) version of it. No internet needed
-// for this step, and no Firebase Storage involved at all.
 import * as ImageManipulator from "expo-image-manipulator";
 
 import {
@@ -33,7 +31,6 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 
-// We no longer need "storage" from Firebase — only Firestore ("db") is used.
 import { auth } from "../firebase/auth";
 import { db } from "../firebase/firebaseConfig";
 
@@ -41,7 +38,6 @@ const NAVY = "#14213D";
 const GREEN = "#2E9E5B";
 const RED = "#D93B3B";
 const GRAY = "#6B7280";
-const LIGHT = "#F6F8FB";
 
 const CATEGORY_OPTIONS = [
   "Water",
@@ -54,50 +50,13 @@ const CATEGORY_OPTIONS = [
 ];
 
 const SUB_CATEGORY_OPTIONS: Record<string, string[]> = {
-  Water: [
-    "Leakage",
-    "No Water Supply",
-    "Low Pressure",
-    "Other",
-  ],
-
-  Electricity: [
-    "Power Outage",
-    "Street Light",
-    "Meter Issue",
-    "Other",
-  ],
-
-  Lift: [
-    "Lift Not Working",
-    "Stuck",
-    "Noise",
-    "Other",
-  ],
-
-  Security: [
-    "Guard",
-    "Gate",
-    "Visitor",
-    "Other",
-  ],
-
-  Parking: [
-    "Unauthorized Parking",
-    "Vehicle Damage",
-    "Other",
-  ],
-
-  Cleanliness: [
-    "Garbage",
-    "Common Area",
-    "Pest Control",
-    "Other",
-  ],
-
-  Other: [
-    "General Issue",
-  ],
+  Water: ["Leakage", "No Water Supply", "Low Pressure", "Other"],
+  Electricity: ["Power Outage", "Street Light", "Meter Issue", "Other"],
+  Lift: ["Lift Not Working", "Stuck", "Noise", "Other"],
+  Security: ["Guard", "Gate", "Visitor", "Other"],
+  Parking: ["Unauthorized Parking", "Vehicle Damage", "Other"],
+  Cleanliness: ["Garbage", "Common Area", "Pest Control", "Other"],
+  Other: ["General Issue"],
 };
 
 const LOCATION_OPTIONS = [
@@ -138,28 +97,17 @@ const SelectField = ({
   disabled,
   onSelect,
 }: SelectFieldProps) => {
-
   const [visible, setVisible] = useState(false);
 
   return (
     <>
       <Text style={styles.label}>
         {label}
-
-        {required && (
-          <Text style={{ color: RED }}>
-            {" "}*
-          </Text>
-        )}
+        {required && <Text style={{ color: RED }}> *</Text>}
       </Text>
 
       <TouchableOpacity
-        style={[
-          styles.selectBox,
-          disabled && {
-            opacity: 0.45,
-          },
-        ]}
+        style={[styles.selectBox, disabled && { opacity: 0.45 }]}
         onPress={() => {
           if (!disabled) setVisible(true);
         }}
@@ -167,51 +115,34 @@ const SelectField = ({
         <Text
           style={[
             styles.selectText,
-            !value && {
-              color: "#9CA3AF",
-            },
+            !value && { color: "#9CA3AF" },
           ]}
         >
           {value || placeholder}
         </Text>
 
-        <Ionicons
-          name="chevron-down"
-          size={18}
-          color={GRAY}
-        />
+        <Ionicons name="chevron-down" size={18} color={GRAY} />
       </TouchableOpacity>
 
-      <Modal
-        visible={visible}
-        transparent
-        animationType="fade"
-      >
+      <Modal visible={visible} transparent animationType="fade">
         <TouchableOpacity
           style={styles.modalOverlay}
           activeOpacity={1}
           onPress={() => setVisible(false)}
         >
           <View style={styles.modalBox}>
-
             <FlatList
               data={options}
               keyExtractor={(item) => item}
               renderItem={({ item }) => (
-
                 <TouchableOpacity
                   style={styles.option}
                   onPress={() => {
-
                     onSelect(item);
-
                     setVisible(false);
-
                   }}
                 >
-                  <Text style={styles.optionText}>
-                    {item}
-                  </Text>
+                  <Text style={styles.optionText}>{item}</Text>
 
                   {value === item && (
                     <Ionicons
@@ -221,10 +152,8 @@ const SelectField = ({
                     />
                   )}
                 </TouchableOpacity>
-
               )}
             />
-
           </View>
         </TouchableOpacity>
       </Modal>
@@ -236,16 +165,9 @@ export default function RaiseComplaintScreen() {
   const [category, setCategory] = useState<string | null>(null);
   const [subCategory, setSubCategory] = useState<string | null>(null);
   const [location, setLocation] = useState<string | null>(null);
-
   const [description, setDescription] = useState("");
-
-  // "photos" only holds the temporary local file paths, just for showing
-  // the little preview thumbnails on screen. The real conversion to
-  // base64 text happens later, only when the user taps Submit.
   const [photos, setPhotos] = useState<string[]>([]);
-
   const [submitting, setSubmitting] = useState(false);
-
   const [submitStep, setSubmitStep] = useState("");
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -258,7 +180,6 @@ export default function RaiseComplaintScreen() {
         duration: 500,
         useNativeDriver: true,
       }),
-
       Animated.timing(slideAnim, {
         toValue: 0,
         duration: 500,
@@ -273,7 +194,6 @@ export default function RaiseComplaintScreen() {
   };
 
   const pickImage = async () => {
-
     if (photos.length >= 3) {
       showAlert("Limit Reached", "Maximum 3 photos allowed.");
       return;
@@ -290,11 +210,10 @@ export default function RaiseComplaintScreen() {
       return;
     }
 
-    const result =
-      await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
-        quality: 0.7,
-      });
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 0.7,
+    });
 
     if (!result.canceled) {
       setPhotos((prev) => [...prev, result.assets[0].uri]);
@@ -305,63 +224,94 @@ export default function RaiseComplaintScreen() {
     setPhotos((prev) => prev.filter((x) => x !== uri));
   };
 
-  const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> => {
+  const withTimeout = <T,>(
+    promise: Promise<T>,
+    ms: number,
+    label: string
+  ): Promise<T> => {
     let timer: ReturnType<typeof setTimeout>;
+
     const timeout = new Promise<T>((_, reject) => {
       timer = setTimeout(
-        () => reject(new Error(`${label} timed out. Check your internet connection.`)),
+        () =>
+          reject(
+            new Error(
+              `${label} timed out. Check your internet connection.`
+            )
+          ),
         ms
       );
     });
-    // Whichever finishes first wins the race. We clear the leftover timer
-    // so it doesn't fire uselessly later once the real promise has settled.
-    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+
+    return Promise.race([promise, timeout]).finally(() =>
+      clearTimeout(timer)
+    );
   };
 
-  // ---- THIS IS THE PART THAT CHANGED ----
-  // Old code: uploaded the photo to Firebase Storage (uploadBytes) and saved
-  // the download link. Firebase now requires the paid "Blaze" plan to use
-  // Storage at all (a rule change from Feb 2026), so on the free "Spark"
-  // plan every upload silently fails and the whole complaint submission
-  // breaks along with it.
-  //
-  // New approach: shrink the photo on the phone itself (smaller width +
-  // lower quality) and turn it into a base64 text string. That text gets
-  // saved straight into the Firestore document, no Storage bucket needed.
-  const compressAndEncodeImage = async (uri: string) => {
+  // Firestore has a 1 MiB document limit.
+  // Keep the image data small to leave room for the complaint fields.
+  const MAX_PHOTO_CHARS = 180 * 1024;
+  const MAX_TOTAL_PHOTO_CHARS = 550 * 1024;
 
-    const manipulated = await ImageManipulator.manipulateAsync(
-      uri,
-      [{ resize: { width: 800 } }], // shrink width to 800px, height auto-adjusts
-      {
-        compress: 0.4, // 0 = lowest quality/smallest size, 1 = full quality
-        format: ImageManipulator.SaveFormat.JPEG,
-        base64: true, // ask it to also give us the base64 text directly
+  const compressAndEncodeImage = async (
+    uri: string
+  ): Promise<string> => {
+    const compressionOptions = [
+      { width: 800, quality: 0.35 },
+      { width: 640, quality: 0.3 },
+      { width: 500, quality: 0.25 },
+      { width: 400, quality: 0.2 },
+    ];
+
+    for (const option of compressionOptions) {
+      const manipulated = await ImageManipulator.manipulateAsync(
+        uri,
+        [{ resize: { width: option.width } }],
+        {
+          compress: option.quality,
+          format: ImageManipulator.SaveFormat.JPEG,
+          base64: true,
+        }
+      );
+
+      if (!manipulated.base64) {
+        throw new Error(
+          "Could not process the photo. Please try again."
+        );
       }
-    );
 
-    if (!manipulated.base64) {
-      throw new Error("Could not process the photo. Please try again.");
+      const dataUri = `data:image/jpeg;base64,${manipulated.base64}`;
+
+      if (dataUri.length <= MAX_PHOTO_CHARS) {
+        return dataUri;
+      }
     }
 
-    // Prefixing it as a "data URI" means <Image source={{ uri }} /> can
-    // display it directly — same as showing any remote image by URL.
-    return `data:image/jpeg;base64,${manipulated.base64}`;
+    throw new Error(
+      "This photo is too large to save. Please choose a smaller photo and try again."
+    );
   };
 
   const handleSubmit = async () => {
+    if (!category) {
+      showAlert("Missing", "Select category.");
+      return;
+    }
 
-    if (!category)
-      return showAlert("Missing", "Select category.");
+    if (!subCategory) {
+      showAlert("Missing", "Select sub category.");
+      return;
+    }
 
-    if (!subCategory)
-      return showAlert("Missing", "Select sub category.");
+    if (!location) {
+      showAlert("Missing", "Select location.");
+      return;
+    }
 
-    if (!location)
-      return showAlert("Missing", "Select location.");
-
-    if (!description.trim())
-      return showAlert("Missing", "Enter description.");
+    if (!description.trim()) {
+      showAlert("Missing", "Enter description.");
+      return;
+    }
 
     const user = auth.currentUser;
 
@@ -372,28 +322,28 @@ export default function RaiseComplaintScreen() {
     }
 
     try {
-
       setSubmitting(true);
 
-      let processedPhotos: string[] = [];
+      const processedPhotos: string[] = [];
 
-      if (photos.length > 0) {
+      for (let i = 0; i < photos.length; i++) {
+        setSubmitStep(
+          `Processing photo ${i + 1} of ${photos.length}...`
+        );
 
-        let index = 0;
+        const encoded = await compressAndEncodeImage(photos[i]);
+        processedPhotos.push(encoded);
+      }
 
-        for (const uri of photos) {
-          index++;
-          setSubmitStep(`Processing photo ${index} of ${photos.length}...`);
+      const totalPhotoSize = processedPhotos.reduce(
+        (total, photo) => total + photo.length,
+        0
+      );
 
-          try {
-            const encoded = await compressAndEncodeImage(uri);
-            processedPhotos.push(encoded);
-          } catch (processErr: any) {
-            console.log("Image processing failed:", processErr);
-            throw new Error(processErr?.message || "Failed to process photo. Please try again.");
-          }
-        }
-
+      if (totalPhotoSize > MAX_TOTAL_PHOTO_CHARS) {
+        throw new Error(
+          "The selected photos are too large together. Please remove one photo and try again."
+        );
       }
 
       setSubmitStep("Saving complaint...");
@@ -403,36 +353,19 @@ export default function RaiseComplaintScreen() {
 
       await withTimeout(
         addDoc(collection(db, "complaints"), {
-
           complaintId: complaintNumber,
-
           memberId: user.uid,
-
           email: user.email,
-
           category,
-
           subCategory,
-
           location,
-
           description,
-
-          // Same field name as before ("photoUrls") so any other screen
-          // that reads this field to display photos keeps working —
-          // it just now holds base64 text instead of a Storage link.
           photoUrls: processedPhotos,
-
           priority: "Normal",
-
           status: "Pending",
-
           assignedTo: "",
-
           createdAt: serverTimestamp(),
-
           updatedAt: serverTimestamp(),
-
           timeline: [
             {
               title: "Complaint Submitted",
@@ -444,43 +377,28 @@ export default function RaiseComplaintScreen() {
         "Saving complaint"
       );
 
-      showAlert(
-        "Success",
-        "Complaint submitted successfully."
-      );
-
+      showAlert("Success", "Complaint submitted successfully.");
       router.replace("/dashboard");
-
     } catch (e: any) {
-
       console.log(e);
-
-      showAlert(
-        "Error",
-        e.message || "Something went wrong."
-      );
-
+      showAlert("Error", e.message || "Something went wrong.");
     } finally {
-
       setSubmitting(false);
       setSubmitStep("");
-
     }
   };
 
   return (
     <SafeAreaView style={styles.container}>
-
-      <StatusBar style="dark"/>
+      <StatusBar style="dark" />
 
       <LinearGradient
-        colors={["#ffffff","#F5F9F6"]}
+        colors={["#ffffff", "#F5F9F6"]}
         style={StyleSheet.absoluteFill}
       />
 
       <View style={styles.header}>
-
-        <TouchableOpacity onPress={()=>router.back()}>
+        <TouchableOpacity onPress={() => router.back()}>
           <Ionicons
             name="chevron-back"
             size={24}
@@ -488,30 +406,21 @@ export default function RaiseComplaintScreen() {
           />
         </TouchableOpacity>
 
-        <Text style={styles.headerTitle}>
-          Raise Complaint
-        </Text>
+        <Text style={styles.headerTitle}>Raise Complaint</Text>
 
-        <View style={{width:24}}/>
-
+        <View style={{ width: 24 }} />
       </View>
 
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.body}
       >
-
         <Animated.View
           style={{
-            opacity:fadeAnim,
-            transform:[
-              {
-                translateY:slideAnim
-              }
-            ]
+            opacity: fadeAnim,
+            transform: [{ translateY: slideAnim }],
           }}
         >
-
           <SelectField
             label="Category"
             required
@@ -527,9 +436,7 @@ export default function RaiseComplaintScreen() {
             placeholder="Select Sub Category"
             value={subCategory}
             options={
-              category
-              ?SUB_CATEGORY_OPTIONS[category]
-              :[]
+              category ? SUB_CATEGORY_OPTIONS[category] : []
             }
             disabled={!category}
             onSelect={setSubCategory}
@@ -546,11 +453,10 @@ export default function RaiseComplaintScreen() {
 
           <Text style={styles.label}>
             Description
-            <Text style={{color:RED}}> *</Text>
+            <Text style={{ color: RED }}> *</Text>
           </Text>
 
           <View style={styles.textAreaContainer}>
-
             <TextInput
               style={styles.textArea}
               placeholder="Describe your issue..."
@@ -559,69 +465,45 @@ export default function RaiseComplaintScreen() {
               value={description}
               onChangeText={setDescription}
             />
-
           </View>
 
-          <Text style={styles.label}>
-            Photos
-          </Text>
+          <Text style={styles.label}>Photos</Text>
 
           <View style={styles.photoContainer}>
-
-            {
-              photos.map(uri=>(
-
-                <View
-                  key={uri}
-                  style={styles.photoBox}
-                >
-
-                  <Image
-                    source={{uri}}
-                    style={styles.photo}
-                  />
-
-                  <TouchableOpacity
-                    style={styles.removeBtn}
-                    onPress={()=>removePhoto(uri)}
-                  >
-
-                    <Ionicons
-                      name="close"
-                      size={12}
-                      color="#fff"
-                    />
-
-                  </TouchableOpacity>
-
-                </View>
-
-              ))
-            }
-
-            {
-              photos.length<3&&(
+            {photos.map((uri) => (
+              <View key={uri} style={styles.photoBox}>
+                <Image
+                  source={{ uri }}
+                  style={styles.photo}
+                />
 
                 <TouchableOpacity
-                  style={styles.addPhoto}
-                  onPress={pickImage}
+                  style={styles.removeBtn}
+                  onPress={() => removePhoto(uri)}
                 >
-
                   <Ionicons
-                    name="camera"
-                    size={26}
-                    color={NAVY}
+                    name="close"
+                    size={12}
+                    color="#fff"
                   />
-
-                  <Text style={styles.addText}>
-                    Add
-                  </Text>
-
                 </TouchableOpacity>
+              </View>
+            ))}
 
-              )
-            }
+            {photos.length < 3 && (
+              <TouchableOpacity
+                style={styles.addPhoto}
+                onPress={pickImage}
+              >
+                <Ionicons
+                  name="camera"
+                  size={26}
+                  color={NAVY}
+                />
 
+                <Text style={styles.addText}>Add</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           <TouchableOpacity
@@ -629,40 +511,31 @@ export default function RaiseComplaintScreen() {
             onPress={handleSubmit}
             activeOpacity={0.8}
           >
-
             <LinearGradient
-              colors={[NAVY,GREEN]}
+              colors={[NAVY, GREEN]}
               style={styles.submitButton}
             >
-
-              {
-                submitting
-                ?<ActivityIndicator color="#fff"/>
-                :
+              {submitting ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
                 <Text style={styles.submitText}>
                   Submit Complaint
                 </Text>
-              }
-
+              )}
             </LinearGradient>
-
           </TouchableOpacity>
 
-          {
-            submitting && submitStep !== "" && (
-              <Text style={styles.submitStepText}>
-                {submitStep}
-              </Text>
-            )
-          }
-
+          {submitting && submitStep !== "" && (
+            <Text style={styles.submitStepText}>
+              {submitStep}
+            </Text>
+          )}
         </Animated.View>
-
       </ScrollView>
-
     </SafeAreaView>
   );
 }
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -705,7 +578,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-
     shadowColor: "#000",
     shadowOpacity: 0.08,
     shadowRadius: 10,
@@ -713,7 +585,6 @@ const styles = StyleSheet.create({
       width: 0,
       height: 3,
     },
-
     elevation: 3,
   },
 
@@ -756,7 +627,6 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     paddingHorizontal: 15,
     paddingVertical: 12,
-
     shadowColor: "#000",
     shadowOpacity: 0.08,
     shadowRadius: 10,
@@ -764,7 +634,6 @@ const styles = StyleSheet.create({
       width: 0,
       height: 3,
     },
-
     elevation: 3,
   },
 
@@ -796,14 +665,10 @@ const styles = StyleSheet.create({
     position: "absolute",
     right: -6,
     top: -6,
-
     width: 22,
     height: 22,
-
     borderRadius: 11,
-
     backgroundColor: RED,
-
     justifyContent: "center",
     alignItems: "center",
   },
@@ -811,16 +676,12 @@ const styles = StyleSheet.create({
   addPhoto: {
     width: 82,
     height: 82,
-
     borderRadius: 12,
-
     borderWidth: 1.5,
     borderColor: "#D6D6D6",
     borderStyle: "dashed",
-
     justifyContent: "center",
     alignItems: "center",
-
     backgroundColor: "#FAFAFA",
   },
 
@@ -834,12 +695,9 @@ const styles = StyleSheet.create({
   submitButton: {
     marginTop: 35,
     height: 55,
-
     borderRadius: 15,
-
     justifyContent: "center",
     alignItems: "center",
-
     shadowColor: NAVY,
     shadowOpacity: 0.25,
     shadowRadius: 15,
@@ -847,7 +705,6 @@ const styles = StyleSheet.create({
       width: 0,
       height: 8,
     },
-
     elevation: 6,
   },
 

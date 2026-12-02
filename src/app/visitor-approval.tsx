@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from "react";
+
+import React, { useEffect, useState } from "react";
 import {
   SafeAreaView,
   View,
@@ -10,18 +11,17 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
 import {
   collection,
   query,
   where,
   onSnapshot,
   doc,
-  getDoc,
   updateDoc,
 } from "firebase/firestore";
+
 import { auth } from "../firebase/auth";
-import { db } from "../firebase/firebaseConfig";
+import { db } from "../firebase/firestore";
 
 const NAVY = "#14213D";
 const GREEN = "#2E9E5B";
@@ -33,152 +33,158 @@ type VisitorRequest = {
   visitorName: string;
   phoneNumber: string;
   purpose: string;
-  vehicleNumber: string | null;
+  vehicleNumber?: string | null;
   flatNumber: string;
   requestedAt: string;
   status: string;
 };
 
 export default function VisitorApprovalScreen() {
-  const [visitors, setVisitors] = useState<VisitorRequest[]>([]);
+  const [requests, setRequests] = useState<VisitorRequest[]>([]);
   const [loading, setLoading] = useState(true);
-  const [myFlatNumber, setMyFlatNumber] = useState<string | null>(null);
+  const [updatingId, setUpdatingId] = useState("");
 
   useEffect(() => {
-    console.log("Fetching my flat number");
+    const currentUser = auth.currentUser;
 
-    const fetchMyFlat = async () => {
-      try {
-        const currentUser = auth.currentUser;
-
-        if (!currentUser) {
-          Alert.alert("Not Logged In", "Please login again.");
-          setLoading(false);
-          return;
-        }
-
-        const memberDocRef = doc(db, "members", currentUser.uid);
-        const memberSnap = await getDoc(memberDocRef);
-
-        if (!memberSnap.exists()) {
-          Alert.alert("Error", "No member record found for this account.");
-          setLoading(false);
-          return;
-        }
-
-        const memberData = memberSnap.data();
-        setMyFlatNumber(memberData.flatNumber);
-      } catch (error) {
-        console.log("Failed to fetch member flat:", error);
-        Alert.alert("Error", "Could not load your flat details.");
-        setLoading(false);
-      }
-    };
-
-    fetchMyFlat();
-  }, []);
-
-  // Step 2: Jaise hi myFlatNumber mil jaye, uss flat ke pending visitor requests real-time suno
-  useEffect(() => {
-    if (!myFlatNumber) return;
-
-    console.log("Listening for visitor requests on flat:", myFlatNumber);
+    if (!currentUser) {
+      setLoading(false);
+      Alert.alert("Login Required", "Please login again.");
+      return;
+    }
 
     const requestsQuery = query(
       collection(db, "visitorRequests"),
-      where("flatNumber", "==", myFlatNumber),
+      where("memberId", "==", currentUser.uid),
       where("status", "==", "pending")
     );
 
     const unsubscribe = onSnapshot(
       requestsQuery,
       (snapshot) => {
-        const list: VisitorRequest[] = snapshot.docs.map((docSnap) => ({
-          id: docSnap.id,
-          ...(docSnap.data() as Omit<VisitorRequest, "id">),
+        const data: VisitorRequest[] = snapshot.docs.map((item) => ({
+          id: item.id,
+          visitorName: item.data().visitorName || "",
+          phoneNumber: item.data().phoneNumber || "",
+          purpose: item.data().purpose || "",
+          vehicleNumber: item.data().vehicleNumber || null,
+          flatNumber: item.data().flatNumber || "",
+          requestedAt: item.data().requestedAt || "",
+          status: item.data().status || "pending",
         }));
-        setVisitors(list);
+
+        setRequests(data);
         setLoading(false);
       },
       (error) => {
-        console.log("Failed to listen to visitor requests:", error);
+        console.log("VISITOR LISTENER ERROR:", error);
         setLoading(false);
+        Alert.alert(
+          "Unable to Load Requests",
+          error.message
+        );
       }
     );
 
-    // cleanup - stop listening when screen unmounts
-    return () => unsubscribe();
-  }, [myFlatNumber]);
+    return unsubscribe;
+  }, []);
 
-  const acceptVisitor = async (id: string) => {
+  const updateRequest = async (
+    requestId: string,
+    status: "approved" | "declined"
+  ) => {
+    setUpdatingId(requestId);
+
     try {
-      await updateDoc(doc(db, "visitorRequests", id), {
-        status: "approved",
-      });
-      Alert.alert("Approved", "Visitor has been approved.");
-    } catch (error) {
-      console.log("Failed to approve visitor:", error);
-      Alert.alert("Error", "Could not approve the request.");
+      await updateDoc(
+        doc(db, "visitorRequests", requestId),
+        { status }
+      );
+
+      Alert.alert(
+        status === "approved" ? "Visitor Approved" : "Request Declined",
+        status === "approved"
+          ? "The visitor has been approved."
+          : "The visitor request has been declined."
+      );
+    } catch (error: any) {
+      console.log("VISITOR UPDATE ERROR:", error);
+
+      Alert.alert(
+        "Update Failed",
+        error.message || "Could not update visitor status."
+      );
+    } finally {
+      setUpdatingId("");
     }
   };
 
-  const declineVisitor = async (id: string) => {
-    try {
-      await updateDoc(doc(db, "visitorRequests", id), {
-        status: "declined",
-      });
-      Alert.alert("Declined", "Visitor request has been declined.");
-    } catch (error) {
-      console.log("Failed to decline visitor:", error);
-      Alert.alert("Error", "Could not decline the request.");
-    }
-  };
-
-  const renderVisitor = ({ item }: { item: VisitorRequest }) => (
+  const renderRequest = ({ item }: { item: VisitorRequest }) => (
     <View style={styles.card}>
-      <View style={styles.topRow}>
-        <View style={styles.iconCircle}>
-          <Ionicons name="person-outline" size={28} color={NAVY} />
+      <View style={styles.cardHeader}>
+        <View style={styles.visitorIcon}>
+          <Ionicons name="person-outline" size={25} color={NAVY} />
         </View>
 
         <View style={{ flex: 1 }}>
-          <Text style={styles.name}>{item.visitorName}</Text>
-          <Text style={styles.purpose}>{item.purpose}</Text>
+          <Text style={styles.visitorName}>{item.visitorName}</Text>
+          <Text style={styles.flatText}>
+            Flat {item.flatNumber}
+          </Text>
+        </View>
+
+        <View style={styles.pendingBadge}>
+          <Text style={styles.pendingText}>Pending</Text>
         </View>
       </View>
 
-      <View style={styles.infoRow}>
-        <Ionicons name="call-outline" size={18} color={GREEN} />
-        <Text style={styles.info}>{item.phoneNumber}</Text>
+      <View style={styles.detailRow}>
+        <Ionicons name="call-outline" size={18} color={GRAY} />
+        <Text style={styles.detailText}>{item.phoneNumber}</Text>
       </View>
 
-      {!!item.vehicleNumber && (
-        <View style={styles.infoRow}>
-          <Ionicons name="car-outline" size={18} color={GREEN} />
-          <Text style={styles.info}>{item.vehicleNumber}</Text>
-        </View>
-      )}
+      <View style={styles.detailRow}>
+        <Ionicons name="information-circle-outline" size={18} color={GRAY} />
+        <Text style={styles.detailText}>Purpose: {item.purpose}</Text>
+      </View>
 
-      <View style={styles.infoRow}>
-        <Ionicons name="calendar-outline" size={18} color={GREEN} />
-        <Text style={styles.info}>{item.requestedAt}</Text>
+      {item.vehicleNumber ? (
+        <View style={styles.detailRow}>
+          <Ionicons name="car-outline" size={18} color={GRAY} />
+          <Text style={styles.detailText}>
+            Vehicle: {item.vehicleNumber}
+          </Text>
+        </View>
+      ) : null}
+
+      <View style={styles.detailRow}>
+        <Ionicons name="time-outline" size={18} color={GRAY} />
+        <Text style={styles.detailText}>{item.requestedAt}</Text>
       </View>
 
       <View style={styles.buttonRow}>
         <TouchableOpacity
-          style={styles.declineButton}
-          onPress={() => declineVisitor(item.id)}
+          style={styles.approveButton}
+          disabled={updatingId === item.id}
+          onPress={() => updateRequest(item.id, "approved")}
         >
-          <Ionicons name="close-outline" size={20} color="#fff" />
-          <Text style={styles.buttonText}>Decline</Text>
+          {updatingId === item.id ? (
+            <ActivityIndicator color="#fff" />
+          ) : (
+            <>
+              <Ionicons name="checkmark-circle" size={18} color="#fff" />
+              <Text style={styles.buttonText}>Approve</Text>
+            </>
+          )}
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.acceptButton}
-          onPress={() => acceptVisitor(item.id)}
+          style={styles.declineButton}
+          disabled={updatingId === item.id}
+          onPress={() => updateRequest(item.id, "declined")}
         >
-          <Ionicons name="checkmark-outline" size={20} color="#fff" />
-          <Text style={styles.buttonText}>Accept</Text>
+          <Ionicons name="close-circle" size={18} color="#fff" />
+          <Text style={styles.buttonText}>Decline</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -187,41 +193,33 @@ export default function VisitorApprovalScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={24} color={NAVY} />
-        </TouchableOpacity>
-
-        <Text style={styles.headerTitle}>Visitor Approval</Text>
-
-        <View style={{ width: 24 }} />
+        <Text style={styles.title}>Visitor Approval</Text>
+        <Text style={styles.subtitle}>
+          Review and manage your visitor requests
+        </Text>
       </View>
 
       {loading ? (
         <ActivityIndicator
-          color={GREEN}
           size="large"
-          style={{ marginTop: 100 }}
+          color={GREEN}
+          style={{ marginTop: 40 }}
         />
+      ) : requests.length === 0 ? (
+        <View style={styles.emptyContainer}>
+          <Ionicons name="people-outline" size={55} color="#AAB2BD" />
+          <Text style={styles.emptyTitle}>No Pending Visitors</Text>
+          <Text style={styles.emptySubtitle}>
+            New visitor requests will appear here.
+          </Text>
+        </View>
       ) : (
         <FlatList
-          data={visitors}
+          data={requests}
           keyExtractor={(item) => item.id}
-          renderItem={renderVisitor}
+          renderItem={renderRequest}
+          contentContainerStyle={{ padding: 20, paddingBottom: 30 }}
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: 30 }}
-          ListEmptyComponent={
-            <View style={styles.empty}>
-              <Ionicons
-                name="checkmark-circle-outline"
-                size={80}
-                color={GREEN}
-              />
-              <Text style={styles.emptyTitle}>No Pending Requests</Text>
-              <Text style={styles.emptySubtitle}>
-                New visitor requests will appear here.
-              </Text>
-            </View>
-          }
         />
       )}
     </SafeAreaView>
@@ -231,120 +229,116 @@ export default function VisitorApprovalScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#F7F8FA",
-    paddingHorizontal: 16,
+    backgroundColor: "#F5F7FA",
   },
-
   header: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginVertical: 20,
+    padding: 22,
+    backgroundColor: "#fff",
   },
-
-  headerTitle: {
-    fontSize: 22,
+  title: {
+    fontSize: 25,
     fontWeight: "700",
     color: NAVY,
   },
-
+  subtitle: {
+    color: GRAY,
+    marginTop: 5,
+  },
   card: {
     backgroundColor: "#fff",
-    borderRadius: 18,
-    padding: 18,
+    borderRadius: 16,
+    padding: 17,
     marginBottom: 16,
     elevation: 3,
   },
-
-  topRow: {
+  cardHeader: {
     flexDirection: "row",
     alignItems: "center",
     marginBottom: 15,
   },
-
-  iconCircle: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: "#EAF7EF",
+  visitorIcon: {
+    height: 48,
+    width: 48,
+    borderRadius: 24,
+    backgroundColor: "#EAF2FF",
     justifyContent: "center",
     alignItems: "center",
-    marginRight: 14,
+    marginRight: 12,
   },
-
-  name: {
-    fontSize: 18,
+  visitorName: {
+    fontSize: 17,
     fontWeight: "700",
     color: NAVY,
   },
-
-  purpose: {
-    marginTop: 4,
-    color: GREEN,
-    fontWeight: "600",
+  flatText: {
+    color: GRAY,
+    marginTop: 3,
   },
-
-  infoRow: {
+  pendingBadge: {
+    backgroundColor: "#FFF3D6",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  pendingText: {
+    color: "#A66A00",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  detailRow: {
     flexDirection: "row",
     alignItems: "center",
-    marginTop: 10,
+    marginBottom: 11,
   },
-
-  info: {
+  detailText: {
     marginLeft: 10,
-    color: "#444",
-    fontSize: 15,
+    color: "#374151",
+    fontSize: 14,
+    flex: 1,
   },
-
   buttonRow: {
     flexDirection: "row",
-    marginTop: 20,
+    marginTop: 12,
+    gap: 10,
   },
-
+  approveButton: {
+    flex: 1,
+    backgroundColor: GREEN,
+    borderRadius: 10,
+    padding: 12,
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+  },
   declineButton: {
     flex: 1,
     backgroundColor: RED,
-    padding: 14,
-    borderRadius: 12,
-    marginRight: 8,
+    borderRadius: 10,
+    padding: 12,
     flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",
   },
-
-  acceptButton: {
-    flex: 1,
-    backgroundColor: GREEN,
-    padding: 14,
-    borderRadius: 12,
-    marginLeft: 8,
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-
   buttonText: {
     color: "#fff",
     fontWeight: "700",
     marginLeft: 6,
-    fontSize: 15,
   },
-
-  empty: {
-    marginTop: 120,
+  emptyContainer: {
+    flex: 1,
     alignItems: "center",
+    justifyContent: "center",
+    padding: 25,
   },
-
   emptyTitle: {
-    fontSize: 20,
+    fontSize: 19,
     fontWeight: "700",
-    marginTop: 15,
     color: NAVY,
+    marginTop: 15,
   },
   emptySubtitle: {
-    marginTop: 8,
     color: GRAY,
-    fontSize: 15,
+    marginTop: 7,
     textAlign: "center",
   },
 });

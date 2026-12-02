@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+
+import React, { useEffect, useState } from "react";
 import {
   SafeAreaView,
   View,
@@ -14,7 +15,17 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import { addDoc, collection, getDocs, query, where } from "firebase/firestore";
+import { onAuthStateChanged } from "firebase/auth";
+import {
+  addDoc,
+  collection,
+  getDocs,
+  query,
+  where,
+  serverTimestamp,
+} from "firebase/firestore";
+
+import { auth } from "../firebase/auth";
 import { db } from "../firebase/firestore";
 
 const NAVY = "#14213D";
@@ -26,102 +37,188 @@ export default function AddVisitorScreen() {
   const [phone, setPhone] = useState("");
   const [purpose, setPurpose] = useState("");
   const [vehicle, setVehicle] = useState("");
-  const [flat, setFlat] = useState("");
-  const [sending, setSending] = useState(false);
+  const [selectedFlat, setSelectedFlat] = useState("");
 
-
-  const [flatModalVisible, setFlatModalVisible] = useState(false);
-  const [allFlats, setAllFlats] = useState<string[]>([]); //
+  const [allFlats, setAllFlats] = useState<string[]>([]);
   const [flatSearch, setFlatSearch] = useState("");
-  const [loadingFlats, setLoadingFlats] = useState(false);
+  const [modalVisible, setModalVisible] = useState(false);
 
-  useEffect(() => {
-    const fetchFlats = async () => {
-      setLoadingFlats(true);
-      try {
-        const snapshot = await getDocs(collection(db, "members"));
-        const flatSet = new Set<string>(); // ✅ typed Set
-        snapshot.forEach((doc) => {
-          const data = doc.data();
-          if (data.flatNumber) {
-            flatSet.add(data.flatNumber.trim());
-          }
-        });
-     
-        const sortedFlats = Array.from(flatSet).sort();
-        setAllFlats(sortedFlats);
-      } catch (error) {
-        console.log("Failed to fetch flats:", error);
-      } finally {
-        setLoadingFlats(false);
+  const [loadingFlats, setLoadingFlats] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [fetchError, setFetchError] = useState("");
+
+  // Fetch resident flat numbers from Firestore
+  const fetchFlats = async () => {
+    setLoadingFlats(true);
+    setFetchError("");
+
+    try {
+      const currentUser = auth.currentUser;
+
+      if (!currentUser) {
+        throw new Error("Guard is not logged in. Please log in again.");
       }
-    };
 
-    fetchFlats();
-  }, []);
+      console.log("Logged-in guard UID:", currentUser.uid);
 
-  const filteredFlats = allFlats.filter((f) =>
-    f.toLowerCase().includes(flatSearch.toLowerCase())
-  );
+      const membersRef = collection(db, "members");
+      const membersSnapshot = await getDocs(membersRef);
 
-  const handleSelectFlat = (selectedFlat: string) => { // ✅ typed parameter
-    setFlat(selectedFlat);
-    setFlatSearch("");
-    setFlatModalVisible(false);
+      console.log("Members documents received:", membersSnapshot.size);
+
+      const flatSet = new Set<string>();
+
+      membersSnapshot.forEach((memberDoc) => {
+        const member = memberDoc.data();
+
+        const flatNumber = member.flatNumber;
+        const role = String(member.role || "").toLowerCase().trim();
+
+        console.log("Member:", memberDoc.id, "Flat:", flatNumber, "Role:", role);
+
+        // Include residents even if their role field is missing.
+        if (
+          flatNumber !== undefined &&
+          flatNumber !== null &&
+          String(flatNumber).trim() !== "" &&
+          role !== "guard" &&
+          role !== "admin"
+        ) {
+          flatSet.add(String(flatNumber).trim());
+        }
+      });
+
+      const flats = Array.from(flatSet).sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true })
+      );
+
+      console.log("Final flat list:", flats);
+
+      setAllFlats(flats);
+
+      if (flats.length === 0) {
+        setFetchError(
+          `Read ${membersSnapshot.size} member documents, but none contained a resident flatNumber.`
+        );
+      }
+    } catch (error: any) {
+      console.log("FETCH FLATS ERROR:", error);
+      setAllFlats([]);
+      setFetchError(
+        error?.message || "Unable to fetch resident flat numbers."
+      );
+    } finally {
+      setLoadingFlats(false);
+    }
   };
 
-  const handleSend = async () => {
+  // Wait until Firebase has restored the guard's login session.
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        console.log("Firebase user restored:", user.uid);
+        await fetchFlats();
+      } else {
+        setAllFlats([]);
+        setLoadingFlats(false);
+        setFetchError("No guard is logged in. Please log in again.");
+      }
+    });
+
+    return unsubscribe;
+  }, []);
+
+  const filteredFlats = allFlats.filter((flatNumber) =>
+    flatNumber.toLowerCase().includes(flatSearch.trim().toLowerCase())
+  );
+
+  const handleSendRequest = async () => {
+    const currentUser = auth.currentUser;
+
+    if (!currentUser) {
+      Alert.alert("Login Required", "Please log in again as a guard.");
+      return;
+    }
+
     if (
-      visitorName === "" ||
-      phone === "" ||
-      purpose === "" ||
-      flat === ""
+      !visitorName.trim() ||
+      !phone.trim() ||
+      !purpose.trim() ||
+      !selectedFlat.trim()
     ) {
-      Alert.alert("Missing Details", "Please fill all required fields.");
+      Alert.alert("Missing Details", "Please fill in all required fields.");
+      return;
+    }
+
+    if (!/^[0-9+\-\s]{10,15}$/.test(phone.trim())) {
+      Alert.alert("Invalid Phone Number", "Please enter a valid phone number.");
       return;
     }
 
     setSending(true);
-    try {
-      
-      const membersQuery = query(
-        collection(db, "members"),
-        where("flatNumber", "==", flat.trim())
-      );
-      const membersSnapshot = await getDocs(membersQuery);
 
-      if (membersSnapshot.empty) {
+    try {
+      // Find resident accounts belonging to the selected flat.
+      const residentQuery = query(
+        collection(db, "members"),
+        where("flatNumber", "==", selectedFlat.trim())
+      );
+
+      const residentSnapshot = await getDocs(residentQuery);
+
+      const residents = residentSnapshot.docs.filter((residentDoc) => {
+        const role = String(
+          residentDoc.data().role || ""
+        ).toLowerCase().trim();
+
+        return role !== "guard" && role !== "admin";
+      });
+
+      if (residents.length === 0) {
         Alert.alert(
-          "Invalid Flat Number",
-          `No member found for Flat ${flat.trim()}. Please select a valid flat.`
+          "Resident Not Found",
+          `No resident account was found for flat ${selectedFlat}.`
         );
-        setSending(false);
         return;
       }
 
-      await addDoc(collection(db, "visitorRequests"), {
-        visitorName: visitorName.trim(),
-        phoneNumber: phone.trim(),
-        purpose: purpose.trim(),
-        vehicleNumber: vehicle.trim() || null,
-        flatNumber: flat.trim(),
-        requestedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        status: "pending",
-      });
+      // Create a separate request for each resident in the flat.
+      const requestPromises = residents.map((residentDoc) =>
+        addDoc(collection(db, "visitorRequests"), {
+          visitorName: visitorName.trim(),
+          phoneNumber: phone.trim(),
+          purpose: purpose.trim(),
+          vehicleNumber: vehicle.trim() || null,
+          flatNumber: selectedFlat.trim(),
+          memberId: residentDoc.id,
+          createdByUid: currentUser.uid,
+          requestedAt: new Date().toLocaleString(),
+          createdAt: serverTimestamp(),
+          status: "pending",
+        })
+      );
+
+      await Promise.all(requestPromises);
 
       Alert.alert(
-        "Success",
-        `Visitor request sent to Flat ${flat.trim()}.`
+        "Request Sent",
+        `Visitor request sent successfully to flat ${selectedFlat}.`
       );
 
       setVisitorName("");
       setPhone("");
       setPurpose("");
       setVehicle("");
-      setFlat("");
-    } catch (error) {
-      console.log("Failed to send visitor request:", error);
-      Alert.alert("Something went wrong", "Could not send the request. Please try again.");
+      setSelectedFlat("");
+    } catch (error: any) {
+      console.log("SEND VISITOR REQUEST ERROR:", error);
+
+      Alert.alert(
+        "Unable to Send Request",
+        `${error?.code || "Error"}: ${
+          error?.message || "Please try again."
+        }`
+      );
     } finally {
       setSending(false);
     }
@@ -136,136 +233,184 @@ export default function AddVisitorScreen() {
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 30 }}
+        contentContainerStyle={styles.scrollContent}
       >
         <View style={styles.header}>
           <View style={styles.iconCircle}>
-            <Ionicons
-              name="person-add-outline"
-              size={34}
-              color={NAVY}
-            />
+            <Ionicons name="person-add-outline" size={34} color={NAVY} />
           </View>
 
           <Text style={styles.title}>Add Visitor</Text>
-
           <Text style={styles.subtitle}>
-            Enter visitor details below
+            Enter visitor details and notify the resident
           </Text>
         </View>
 
         <View style={styles.card}>
           <Text style={styles.label}>Visitor Name *</Text>
           <TextInput
-            placeholder="Enter visitor name"
             style={styles.input}
+            placeholder="Enter visitor name"
             value={visitorName}
             onChangeText={setVisitorName}
           />
 
           <Text style={styles.label}>Phone Number *</Text>
           <TextInput
+            style={styles.input}
             placeholder="Enter phone number"
             keyboardType="phone-pad"
-            style={styles.input}
             value={phone}
             onChangeText={setPhone}
           />
 
-          <Text style={styles.label}>Purpose *</Text>
+          <Text style={styles.label}>Purpose of Visit *</Text>
           <TextInput
-            placeholder="Friend / Delivery / Guest"
             style={styles.input}
+            placeholder="Guest / Delivery / Friend"
             value={purpose}
             onChangeText={setPurpose}
           />
 
           <Text style={styles.label}>Vehicle Number</Text>
           <TextInput
-            placeholder="Optional"
             style={styles.input}
+            placeholder="Enter vehicle number (optional)"
             value={vehicle}
             onChangeText={setVehicle}
           />
 
           <Text style={styles.label}>Flat Number *</Text>
-          <TouchableOpacity
-            style={styles.input}
-            onPress={() => setFlatModalVisible(true)}
-          >
-            <Text style={{ color: flat ? "#000" : "#999" }}>
-              {flat || "Select flat number"}
-            </Text>
-          </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.button}
-            onPress={handleSend}
+            style={styles.input}
+            onPress={() => {
+              setFlatSearch("");
+              setModalVisible(true);
+            }}
+          >
+            <View style={styles.flatSelector}>
+              <Text style={{ color: selectedFlat ? "#222" : "#999" }}>
+                {selectedFlat || "Select resident flat"}
+              </Text>
+              <Ionicons name="chevron-down" size={20} color={GRAY} />
+            </View>
+          </TouchableOpacity>
+
+          {loadingFlats && (
+            <View style={styles.statusRow}>
+              <ActivityIndicator color={GREEN} />
+              <Text style={styles.statusText}>Loading flats...</Text>
+            </View>
+          )}
+
+          {!!fetchError && !loadingFlats && (
+            <View style={styles.errorContainer}>
+              <Text style={styles.errorText}>{fetchError}</Text>
+              <TouchableOpacity
+                style={styles.refreshButton}
+                onPress={fetchFlats}
+              >
+                <Ionicons name="refresh" size={16} color="#fff" />
+                <Text style={styles.refreshText}>Retry fetching flats</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          <TouchableOpacity
+            style={[
+              styles.submitButton,
+              sending && { opacity: 0.7 },
+            ]}
+            onPress={handleSendRequest}
             disabled={sending}
           >
             {sending ? (
               <ActivityIndicator color="#fff" />
             ) : (
               <>
-                <Ionicons
-                  name="send"
-                  color="#fff"
-                  size={20}
-                />
-
-                <Text style={styles.buttonText}>
-                  Send Request
-                </Text>
+                <Ionicons name="send" size={18} color="#fff" />
+                <Text style={styles.submitText}>Send Visitor Request</Text>
               </>
             )}
           </TouchableOpacity>
         </View>
       </ScrollView>
 
-      {/* Flat Picker Modal */}
       <Modal
-        visible={flatModalVisible}
-        animationType="slide"
+        visible={modalVisible}
         transparent
-        onRequestClose={() => setFlatModalVisible(false)}
+        animationType="slide"
+        onRequestClose={() => setModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Select Flat Number</Text>
-              <TouchableOpacity onPress={() => setFlatModalVisible(false)}>
+              <TouchableOpacity onPress={() => setModalVisible(false)}>
                 <Ionicons name="close" size={26} color={NAVY} />
               </TouchableOpacity>
             </View>
 
             <TextInput
-              placeholder="Search flat number..."
               style={styles.searchInput}
+              placeholder="Search flat number..."
               value={flatSearch}
               onChangeText={setFlatSearch}
-              autoFocus
             />
 
             {loadingFlats ? (
-              <ActivityIndicator color={GREEN} style={{ marginTop: 20 }} />
+              <ActivityIndicator
+                size="large"
+                color={GREEN}
+                style={{ margin: 25 }}
+              />
+            ) : allFlats.length === 0 ? (
+              <View style={styles.emptyContainer}>
+                <Text style={styles.noResultText}>
+                  No flats could be loaded.
+                </Text>
+                <Text style={styles.errorText}>{fetchError}</Text>
+                <TouchableOpacity
+                  style={styles.refreshButton}
+                  onPress={fetchFlats}
+                >
+                  <Text style={styles.refreshText}>Retry</Text>
+                </TouchableOpacity>
+              </View>
             ) : filteredFlats.length === 0 ? (
-              <Text style={styles.noResultText}>No matching flats found</Text>
+              <Text style={styles.noResultText}>
+                No matching flats. Try another search.
+              </Text>
             ) : (
               <FlatList
                 data={filteredFlats}
                 keyExtractor={(item) => item}
-                style={{ marginTop: 10 }}
+                keyboardShouldPersistTaps="handled"
                 renderItem={({ item }) => (
                   <TouchableOpacity
                     style={styles.flatItem}
-                    onPress={() => handleSelectFlat(item)}
+                    onPress={() => {
+                      setSelectedFlat(item);
+                      setModalVisible(false);
+                      setFlatSearch("");
+                    }}
                   >
-                    <Ionicons name="home-outline" size={18} color={NAVY} />
+                    <Ionicons name="home-outline" size={19} color={NAVY} />
                     <Text style={styles.flatItemText}>{item}</Text>
                   </TouchableOpacity>
                 )}
               />
             )}
+
+            <TouchableOpacity
+              style={styles.modalRefresh}
+              onPress={fetchFlats}
+              disabled={loadingFlats}
+            >
+              <Ionicons name="refresh" size={17} color={GREEN} />
+              <Text style={styles.modalRefreshText}>Refresh flat list</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -277,128 +422,175 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: "#fff",
-    paddingHorizontal: 20,
   },
-
+  scrollContent: {
+    paddingHorizontal: 20,
+    paddingBottom: 35,
+  },
   header: {
     alignItems: "center",
-    marginTop: 30,
-    marginBottom: 25,
+    marginTop: 28,
+    marginBottom: 24,
   },
-
   iconCircle: {
     width: 70,
     height: 70,
     borderRadius: 35,
     backgroundColor: "#EAF2FF",
-    justifyContent: "center",
     alignItems: "center",
-    marginBottom: 15,
+    justifyContent: "center",
+    marginBottom: 13,
   },
-
   title: {
     fontSize: 26,
     fontWeight: "700",
     color: NAVY,
   },
-
   subtitle: {
     color: GRAY,
-    marginTop: 5,
+    marginTop: 6,
+    textAlign: "center",
   },
-
   card: {
     backgroundColor: "#fff",
     borderRadius: 18,
     padding: 20,
-    elevation: 5,
+    elevation: 4,
   },
-
   label: {
     fontWeight: "600",
     color: NAVY,
+    marginTop: 13,
     marginBottom: 8,
-    marginTop: 10,
   },
-
   input: {
+    minHeight: 49,
     borderWidth: 1,
-    borderColor: "#ddd",
-    borderRadius: 12,
-    padding: 14,
+    borderColor: "#E0E0E0",
+    borderRadius: 11,
+    paddingHorizontal: 13,
+    paddingVertical: 13,
     backgroundColor: "#FAFAFA",
-    justifyContent: "center",
+    color: "#222",
   },
-
-  button: {
-    marginTop: 30,
-    backgroundColor: GREEN,
-    borderRadius: 12,
-    padding: 16,
-    justifyContent: "center",
-    alignItems: "center",
+  flatSelector: {
     flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
   },
-
-  buttonText: {
+  statusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: 12,
+    gap: 9,
+  },
+  statusText: {
+    color: GRAY,
+  },
+  errorContainer: {
+    backgroundColor: "#FFF2F2",
+    padding: 12,
+    borderRadius: 10,
+    marginTop: 12,
+  },
+  errorText: {
+    color: "#B42318",
+    fontSize: 12,
+    marginTop: 5,
+  },
+  refreshButton: {
+    backgroundColor: NAVY,
+    borderRadius: 8,
+    padding: 10,
+    marginTop: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+  },
+  refreshText: {
     color: "#fff",
-    fontWeight: "700",
-    fontSize: 16,
-    marginLeft: 8,
+    fontWeight: "600",
   },
-
+  submitButton: {
+    marginTop: 28,
+    backgroundColor: GREEN,
+    borderRadius: 11,
+    padding: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    flexDirection: "row",
+    gap: 9,
+  },
+  submitText: {
+    color: "#fff",
+    fontSize: 16,
+    fontWeight: "700",
+  },
   modalOverlay: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.4)",
     justifyContent: "flex-end",
   },
-
   modalContent: {
     backgroundColor: "#fff",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
     padding: 20,
-    maxHeight: "75%",
+    maxHeight: "78%",
   },
-
   modalHeader: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 15,
+    justifyContent: "space-between",
+    marginBottom: 16,
   },
-
   modalTitle: {
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: "700",
     color: NAVY,
   },
-
   searchInput: {
     borderWidth: 1,
     borderColor: "#ddd",
-    borderRadius: 12,
-    padding: 12,
+    borderRadius: 11,
+    padding: 13,
     backgroundColor: "#FAFAFA",
+    marginBottom: 10,
   },
-
-  noResultText: {
-    textAlign: "center",
-    color: GRAY,
-    marginTop: 20,
-  },
-
   flatItem: {
     flexDirection: "row",
     alignItems: "center",
-    paddingVertical: 14,
+    paddingVertical: 15,
     borderBottomWidth: 1,
     borderBottomColor: "#eee",
+    gap: 12,
   },
-
   flatItemText: {
-    marginLeft: 10,
-    fontSize: 16,
     color: NAVY,
+    fontSize: 16,
+    fontWeight: "500",
+  },
+  noResultText: {
+    textAlign: "center",
+    color: GRAY,
+    padding: 20,
+  },
+  emptyContainer: {
+    alignItems: "center",
+    paddingBottom: 15,
+  },
+  modalRefresh: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingTop: 15,
+    borderTopWidth: 1,
+    borderTopColor: "#eee",
+  },
+  modalRefreshText: {
+    color: GREEN,
+    fontWeight: "700",
   },
 });
